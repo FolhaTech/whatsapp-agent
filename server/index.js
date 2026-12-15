@@ -14,10 +14,8 @@ const PORT = process.env.PORT || 3001;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN;
 const ORIGIN = process.env.ALLOWED_ORIGIN || '*'; // ex.: https://seu-painel.vercel.app
 
-if (!ADMIN_TOKEN || ADMIN_TOKEN.length < 12) {
-  console.error('Defina ADMIN_TOKEN (mínimo 12 caracteres) no .env / variáveis do servidor.');
-  process.exit(1);
-}
+// ADMIN_TOKEN é opcional. Sem ele o painel fica aberto para quem tiver o link.
+if (!ADMIN_TOKEN) console.warn('[aviso] ADMIN_TOKEN não definido: o painel está SEM proteção.');
 
 const app = express();
 const server = http.createServer(app);
@@ -148,6 +146,7 @@ function safeEqual(a, b) {
 }
 
 io.use((socket, next) => {
+  if (!ADMIN_TOKEN) return next();
   const token = socket.handshake.auth?.token;
   if (token && safeEqual(token, ADMIN_TOKEN)) return next();
   next(new Error('unauthorized'));

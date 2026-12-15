@@ -1,3 +1,3 @@
-// URL do backend (onde roda o whatsapp-web.js). Depois do deploy, troque pela URL pública.
-// Deixe vazio para o painel pedir a URL na tela de login.
-window.BACKEND_URL = '';
+// URL do backend (onde roda o whatsapp-web.js). Depois do deploy do servidor,
+// troque pela URL pública, ex.: 'https://meu-servidor.up.railway.app'
+window.BACKEND_URL = 'http://localhost:3001';

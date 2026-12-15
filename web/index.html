@@ -37,7 +37,6 @@
   .msg { margin:4px 0; padding:6px 10px; border-radius:8px; max-width:85%; white-space:pre-wrap; }
   .me { background:#1d3b5a; margin-left:auto; } .bot { background:#1f3a2a; }
   .stack { display:grid; gap:20px; align-content:start; }
-  #login { max-width:420px; margin:12vh auto; }
   .hidden { display:none !important; }
   #toast { position:fixed; bottom:20px; right:20px; background:var(--green); color:#04210f; padding:10px 16px; border-radius:8px; font-weight:600; opacity:0; transition:.3s; pointer-events:none; }
   #toast.show { opacity:1; } #toast.err { background:var(--red); color:#fff; }
@@ -45,21 +44,10 @@
 </head>
 <body>
 
-<section id="login" class="card">
-  <h1>Agente WhatsApp</h1>
-  <p style="color:var(--mut)">Entre com a URL do backend e o token de administrador.</p>
-  <label>URL do backend <small>ex.: https://meu-servidor.up.railway.app</small></label>
-  <input type="text" id="url" placeholder="https://...">
-  <label>Token de administrador</label>
-  <input type="password" id="token">
-  <div class="row"><button id="btnLogin">Entrar</button></div>
-  <p id="loginErr" style="color:var(--red);min-height:1em"></p>
-</section>
-
-<div id="app" class="hidden">
+<div id="app">
   <header>
     <h1>Agente WhatsApp</h1>
-    <div><span id="badge" class="badge b-stopped">parado</span> <button class="sec" id="btnExit" style="margin-left:10px">Sair</button></div>
+    <div><span id="badge" class="badge b-stopped">parado</span> </div>
   </header>
 
   <main>
@@ -143,18 +131,16 @@ function toast(msg, err) {
 }
 const lines = (id) => $(id).value.split('\n').map((s) => s.trim()).filter(Boolean);
 
-function connect(url, token) {
+function connect(url) {
   if (socket) socket.disconnect();
-  socket = io(url, { auth: { token }, transports: ['websocket', 'polling'] });
+  socket = io(url, { transports: ['websocket', 'polling'] });
 
   socket.on('connect', () => {
-    localStorage.setItem('wa_url', url); sessionStorage.setItem('wa_token', token);
-    $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+    $('badge').title = 'Backend: ' + url;
   });
-  socket.on('connect_error', (e) => {
-    if ($('app').classList.contains('hidden')) {
-      $('loginErr').textContent = e.message === 'unauthorized' ? 'Token inválido.' : 'Não foi possível conectar ao backend.';
-    }
+  socket.on('connect_error', () => {
+    $('badge').textContent = 'backend offline';
+    $('badge').className = 'badge b-stopped';
   });
   socket.on('status', renderStatus);
   socket.on('config', renderConfig);
@@ -194,13 +180,6 @@ function addChat(who, text) {
   $('chat').appendChild(d); $('chat').scrollTop = $('chat').scrollHeight;
 }
 
-$('btnLogin').onclick = () => {
-  $('loginErr').textContent = '';
-  const url = $('url').value.trim().replace(/\/$/, ''), token = $('token').value;
-  if (!url || !token) return ($('loginErr').textContent = 'Preencha URL e token.');
-  connect(url, token);
-};
-$('btnExit').onclick = () => { sessionStorage.removeItem('wa_token'); location.reload(); };
 $('btnStart').onclick = () => socket.emit('wa:start');
 $('btnStop').onclick = () => socket.emit('wa:stop');
 $('btnLogout').onclick = () => confirm('Desvincular o WhatsApp deste servidor?') && socket.emit('wa:logout');
@@ -227,10 +206,7 @@ $('btnTest').onclick = sendTest;
 $('testText').onkeydown = (e) => e.key === 'Enter' && sendTest();
 $('btnReset').onclick = () => { socket.emit('agent:test:reset'); $('chat').innerHTML = ''; };
 
-// auto-preenchimento / auto-login na mesma aba
-$('url').value = window.BACKEND_URL || localStorage.getItem('wa_url') || '';
-const t = sessionStorage.getItem('wa_token');
-if ($('url').value && t) connect($('url').value, t);
+connect(window.BACKEND_URL || 'http://localhost:3001');
 </script>
 </body>
 </html>

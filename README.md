@@ -13,12 +13,12 @@ server/   → whatsapp-web.js + Socket.IO + agente → Railway / Render / VPS (D
 
 ```powershell
 cd server
-copy .env.example .env     # edite ADMIN_TOKEN e GEMINI_API_KEY
+copy .env.example .env     # edite GEMINI_API_KEY
 npm install
 npm start
 ```
 
-Abra `web/index.html` (ou `npx serve web`), informe `http://localhost:3001` e o token, clique **Conectar** e escaneie o QR.
+Abra `web/index.html` (ou `npx serve web`), a URL do backend fica em `web/config.js` (padrão `http://localhost:3001`); clique **Conectar** e escaneie o QR.
 
 ## Configurações do painel
 
@@ -37,10 +37,10 @@ Abra `web/index.html` (ou `npx serve web`), informe `http://localhost:3001` e o 
    git remote add origin https://github.com/SEU_USUARIO/whatsapp-agent.git
    git push -u origin main
    ```
-2. **Backend (Railway/Render)**: novo serviço a partir do repositório, *Root Directory* `server`, usa o `Dockerfile`. Variáveis: `ADMIN_TOKEN`, `GEMINI_API_KEY`, `ALLOWED_ORIGIN` (URL da Vercel). Adicione um **volume** montado em `/data` para não perder a sessão do WhatsApp a cada deploy. Mantenha **1 única instância**.
-3. **Painel (Vercel)**: importe o repositório, *Root Directory* `web`, Framework *Other*. Edite `web/config.js` com a URL do backend (opcional).
+2. **Backend (Railway/Render)**: novo serviço a partir do repositório, *Root Directory* `server`, usa o `Dockerfile`. Variáveis: `GEMINI_API_KEY`, `ALLOWED_ORIGIN` (URL da Vercel) e, opcionalmente, `ADMIN_TOKEN`. Adicione um **volume** montado em `/data` para não perder a sessão do WhatsApp a cada deploy. Mantenha **1 única instância**.
+3. **Painel (Vercel)**: importe o repositório, *Root Directory* `web`, Framework *Other*. Edite `web/config.js` com a URL pública do backend.
 
 ## Avisos
 
 - whatsapp-web.js é **não oficial**; o WhatsApp pode banir números que façam spam ou respondam em massa. Use com clientes que falaram com você primeiro. Para escala/produção, considere a WhatsApp Business API oficial.
-- O painel controla um número real: guarde o `ADMIN_TOKEN` e use HTTPS.
+- **O painel não tem login.** Quem abrir o link controla o número, vê as conversas e edita o prompt. Para proteger, defina `ADMIN_TOKEN` no servidor (o painel então passa a ser recusado sem o token) ou restrinja o acesso pela hospedagem; use sempre HTTPS e `ALLOWED_ORIGIN`.
