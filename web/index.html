@@ -37,6 +37,7 @@
   .msg { margin:4px 0; padding:6px 10px; border-radius:8px; max-width:85%; white-space:pre-wrap; }
   .me { background:#1d3b5a; margin-left:auto; } .bot { background:#1f3a2a; }
   .stack { display:grid; gap:20px; align-content:start; }
+  #login { max-width:380px; margin:14vh auto; }
   .hidden { display:none !important; }
   #toast { position:fixed; bottom:20px; right:20px; background:var(--green); color:#04210f; padding:10px 16px; border-radius:8px; font-weight:600; opacity:0; transition:.3s; pointer-events:none; }
   #toast.show { opacity:1; } #toast.err { background:var(--red); color:#fff; }
@@ -44,7 +45,15 @@
 </head>
 <body>
 
-<div id="app">
+<section id="login" class="card hidden">
+  <h1>Agente WhatsApp</h1>
+  <p style="color:var(--mut)">Digite o token de administrador.</p>
+  <input type="password" id="token" placeholder="Token">
+  <div class="row"><button id="btnLogin">Entrar</button></div>
+  <p id="loginErr" style="color:var(--red);min-height:1em"></p>
+</section>
+
+<div id="app" class="hidden">
   <header>
     <h1>Agente WhatsApp</h1>
     <div><span id="badge" class="badge b-stopped">parado</span> </div>
@@ -131,16 +140,26 @@ function toast(msg, err) {
 }
 const lines = (id) => $(id).value.split('\n').map((s) => s.trim()).filter(Boolean);
 
-function connect(url) {
+function connect(url, token) {
   if (socket) socket.disconnect();
-  socket = io(url, { transports: ['websocket', 'polling'] });
+  socket = io(url, { auth: { token }, transports: ['websocket', 'polling'] });
 
   socket.on('connect', () => {
+    sessionStorage.setItem('wa_token', token || '');
+    $('login').classList.add('hidden'); $('app').classList.remove('hidden');
     $('badge').title = 'Backend: ' + url;
   });
-  socket.on('connect_error', () => {
-    $('badge').textContent = 'backend offline';
-    $('badge').className = 'badge b-stopped';
+  socket.on('connect_error', (e) => {
+    if (e.message === 'unauthorized') {
+      sessionStorage.removeItem('wa_token');
+      $('app').classList.add('hidden'); $('login').classList.remove('hidden');
+      $('loginErr').textContent = 'Token inválido.';
+    } else if ($('app').classList.contains('hidden')) {
+      $('login').classList.remove('hidden');
+      $('loginErr').textContent = 'Não foi possível conectar ao backend.';
+    } else {
+      $('badge').textContent = 'backend offline'; $('badge').className = 'badge b-stopped';
+    }
   });
   socket.on('status', renderStatus);
   socket.on('config', renderConfig);
@@ -206,7 +225,10 @@ $('btnTest').onclick = sendTest;
 $('testText').onkeydown = (e) => e.key === 'Enter' && sendTest();
 $('btnReset').onclick = () => { socket.emit('agent:test:reset'); $('chat').innerHTML = ''; };
 
-connect(window.BACKEND_URL || 'http://localhost:3001');
+const BACKEND = window.BACKEND_URL || 'http://localhost:3001';
+$('btnLogin').onclick = () => { $('loginErr').textContent = ''; connect(BACKEND, $('token').value); };
+$('token').onkeydown = (e) => e.key === 'Enter' && $('btnLogin').click();
+connect(BACKEND, sessionStorage.getItem('wa_token') || '');
 </script>
 </body>
 </html>

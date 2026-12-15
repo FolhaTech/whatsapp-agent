@@ -43,4 +43,4 @@ Abra `web/index.html` (ou `npx serve web`), a URL do backend fica em `web/config
 ## Avisos
 
 - whatsapp-web.js é **não oficial**; o WhatsApp pode banir números que façam spam ou respondam em massa. Use com clientes que falaram com você primeiro. Para escala/produção, considere a WhatsApp Business API oficial.
-- **O painel não tem login.** Quem abrir o link controla o número, vê as conversas e edita o prompt. Para proteger, defina `ADMIN_TOKEN` no servidor (o painel então passa a ser recusado sem o token) ou restrinja o acesso pela hospedagem; use sempre HTTPS e `ALLOWED_ORIGIN`.
+- O painel pede o `ADMIN_TOKEN` definido no servidor. Sem ele definido, o painel fica aberto. Use sempre HTTPS e `ALLOWED_ORIGIN`.
