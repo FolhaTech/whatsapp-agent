@@ -222,12 +222,12 @@ function sendTest() {
   });
 }
 $('btnTest').onclick = sendTest;
-$('testText').onkeydown = (e) => e.key === 'Enter' && sendTest();
+$('testText').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendTest(); });
 $('btnReset').onclick = () => { socket.emit('agent:test:reset'); $('chat').innerHTML = ''; };
 
 const BACKEND = window.BACKEND_URL || 'http://localhost:3001';
 $('btnLogin').onclick = () => { $('loginErr').textContent = ''; connect(BACKEND, $('token').value); };
-$('token').onkeydown = (e) => e.key === 'Enter' && $('btnLogin').click();
+$('token').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnLogin').click(); });
 connect(BACKEND, sessionStorage.getItem('wa_token') || '');
 </script>
 </body>
