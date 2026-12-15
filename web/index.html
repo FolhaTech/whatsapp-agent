@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agente WhatsApp</title>
+<style>
+  :root { --bg:#0f1419; --card:#18202a; --line:#27323f; --text:#e6edf3; --mut:#8b98a5; --green:#25d366; --red:#f4645f; --amber:#f0b429; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:14px 24px; border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0; }
+  h2 { font-size:15px; margin:0 0 12px; }
+  main { max-width:1100px; margin:0 auto; padding:24px; display:grid; gap:20px; grid-template-columns: 340px 1fr; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  label { display:block; font-size:13px; color:var(--mut); margin:14px 0 4px; }
+  label small { display:block; color:var(--mut); opacity:.8; }
+  input[type=text], input[type=password], input[type=number], textarea {
+    width:100%; background:#0f1419; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 10px; font:inherit; }
+  textarea { resize:vertical; min-height:80px; font-family:ui-monospace,Consolas,monospace; font-size:13px; }
+  button { background:var(--green); color:#04210f; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-weight:600; cursor:pointer; }
+  button.sec { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button.danger { background:transparent; color:var(--red); border:1px solid var(--red); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:99px; font-size:12px; font-weight:600; }
+  .b-ready { background:#10351f; color:var(--green); } .b-stopped { background:#3a1b1b; color:var(--red); }
+  .b-other { background:#3a2e10; color:var(--amber); }
+  #qr { display:block; margin:14px auto 0; background:#fff; border-radius:8px; padding:8px; max-width:100%; }
+  .chk { display:flex; gap:8px; align-items:center; margin-top:14px; color:var(--text); font-size:14px; }
+  .log { height:220px; overflow:auto; background:#0f1419; border:1px solid var(--line); border-radius:8px; padding:8px; font:12px/1.5 ui-monospace,Consolas,monospace; }
+  .log div { white-space:pre-wrap; word-break:break-word; }
+  .k-cliente { color:#7cc4ff } .k-agente { color:var(--green) } .k-bloqueio { color:var(--amber) } .k-erro { color:var(--red) } .k-sistema { color:var(--mut) }
+  .chat { height:200px; overflow:auto; background:#0f1419; border:1px solid var(--line); border-radius:8px; padding:8px; margin-bottom:8px; }
+  .msg { margin:4px 0; padding:6px 10px; border-radius:8px; max-width:85%; white-space:pre-wrap; }
+  .me { background:#1d3b5a; margin-left:auto; } .bot { background:#1f3a2a; }
+  .stack { display:grid; gap:20px; align-content:start; }
+  #login { max-width:420px; margin:12vh auto; }
+  .hidden { display:none !important; }
+  #toast { position:fixed; bottom:20px; right:20px; background:var(--green); color:#04210f; padding:10px 16px; border-radius:8px; font-weight:600; opacity:0; transition:.3s; pointer-events:none; }
+  #toast.show { opacity:1; } #toast.err { background:var(--red); color:#fff; }
+</style>
+</head>
+<body>
+
+<section id="login" class="card">
+  <h1>Agente WhatsApp</h1>
+  <p style="color:var(--mut)">Entre com a URL do backend e o token de administrador.</p>
+  <label>URL do backend <small>ex.: https://meu-servidor.up.railway.app</small></label>
+  <input type="text" id="url" placeholder="https://...">
+  <label>Token de administrador</label>
+  <input type="password" id="token">
+  <div class="row"><button id="btnLogin">Entrar</button></div>
+  <p id="loginErr" style="color:var(--red);min-height:1em"></p>
+</section>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>Agente WhatsApp</h1>
+    <div><span id="badge" class="badge b-stopped">parado</span> <button class="sec" id="btnExit" style="margin-left:10px">Sair</button></div>
+  </header>
+
+  <main>
+    <div class="stack">
+      <div class="card">
+        <h2>Conexão</h2>
+        <div id="number" style="color:var(--mut)"></div>
+        <img id="qr" class="hidden" alt="QR Code">
+        <p id="qrHint" class="hidden" style="color:var(--mut);font-size:13px">WhatsApp → Aparelhos conectados → Conectar um aparelho.</p>
+        <div class="row">
+          <button id="btnStart">Conectar</button>
+          <button class="sec" id="btnStop">Parar</button>
+          <button class="danger" id="btnLogout">Desvincular</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Testar o agente</h2>
+        <div class="chat" id="chat"></div>
+        <div class="row" style="margin-top:0">
+          <input type="text" id="testText" placeholder="Digite como se fosse um cliente..." style="flex:1">
+          <button id="btnTest">Enviar</button>
+        </div>
+        <div class="row"><button class="sec" id="btnReset">Limpar conversa</button></div>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="card">
+        <h2>Configuração do agente</h2>
+        <div class="chk"><input type="checkbox" id="enabled"><span>Agente ligado (responde clientes)</span></div>
+
+        <label>Prompt do agente <small>Quem ele é, tom de voz, produtos, preços, horários, como atender.</small></label>
+        <textarea id="systemPrompt" rows="9"></textarea>
+
+        <label>O que o agente NÃO pode aceitar / fazer <small>Uma regra por linha. É imposto no prompt do sistema.</small></label>
+        <textarea id="restrictions" rows="6"></textarea>
+
+        <label>Palavras/frases bloqueadas <small>Uma por linha. Se a mensagem contiver, é recusada sem gastar IA.</small></label>
+        <textarea id="blockedKeywords" rows="3"></textarea>
+
+        <label>Mensagem de recusa</label>
+        <input type="text" id="refusalMessage">
+
+        <div class="grid2">
+          <div><label>Máx. caracteres/msg</label><input type="number" id="maxMessageLength"></div>
+          <div><label>Msgs por minuto/contato</label><input type="number" id="rateLimitPerMinute"></div>
+          <div><label>Memória (msgs)</label><input type="number" id="historySize"></div>
+        </div>
+
+        <label>Somente estes números <small>Opcional. Vazio = qualquer pessoa. Com DDI, só dígitos (5511999999999), um por linha.</small></label>
+        <textarea id="allowList" rows="2"></textarea>
+
+        <label>Números bloqueados <small>Um por linha.</small></label>
+        <textarea id="blockList" rows="2"></textarea>
+
+        <div class="chk"><input type="checkbox" id="answerGroups"><span>Responder em grupos</span></div>
+
+        <div class="row"><button id="btnSave">Salvar configuração</button></div>
+      </div>
+
+      <div class="card">
+        <h2>Atividade</h2>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="config.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let socket = null;
+
+function toast(msg, err) {
+  const t = $('toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
+  setTimeout(() => (t.className = ''), 2500);
+}
+const lines = (id) => $(id).value.split('\n').map((s) => s.trim()).filter(Boolean);
+
+function connect(url, token) {
+  if (socket) socket.disconnect();
+  socket = io(url, { auth: { token }, transports: ['websocket', 'polling'] });
+
+  socket.on('connect', () => {
+    localStorage.setItem('wa_url', url); sessionStorage.setItem('wa_token', token);
+    $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  });
+  socket.on('connect_error', (e) => {
+    if ($('app').classList.contains('hidden')) {
+      $('loginErr').textContent = e.message === 'unauthorized' ? 'Token inválido.' : 'Não foi possível conectar ao backend.';
+    }
+  });
+  socket.on('status', renderStatus);
+  socket.on('config', renderConfig);
+  socket.on('logs', (all) => { $('log').innerHTML = ''; all.forEach(addLog); });
+  socket.on('log', addLog);
+}
+
+function renderStatus(s) {
+  const names = { stopped:'parado', starting:'iniciando...', qr:'aguardando QR', authenticated:'autenticado', ready:'conectado' };
+  const b = $('badge'); b.textContent = names[s.status] || s.status;
+  b.className = 'badge ' + (s.status === 'ready' ? 'b-ready' : s.status === 'stopped' ? 'b-stopped' : 'b-other');
+  $('number').textContent = s.number ? 'Número: +' + s.number : '';
+  const showQr = s.status === 'qr' && s.qr;
+  $('qr').classList.toggle('hidden', !showQr); $('qrHint').classList.toggle('hidden', !showQr);
+  if (showQr) $('qr').src = s.qr;
+}
+
+function renderConfig(c) {
+  $('enabled').checked = c.enabled; $('answerGroups').checked = c.answerGroups;
+  $('systemPrompt').value = c.systemPrompt;
+  $('restrictions').value = c.restrictions.join('\n');
+  $('blockedKeywords').value = c.blockedKeywords.join('\n');
+  $('allowList').value = c.allowList.join('\n'); $('blockList').value = c.blockList.join('\n');
+  $('refusalMessage').value = c.refusalMessage;
+  $('maxMessageLength').value = c.maxMessageLength; $('rateLimitPerMinute').value = c.rateLimitPerMinute; $('historySize').value = c.historySize;
+}
+
+function addLog(e) {
+  const box = $('log'); const d = document.createElement('div');
+  d.className = 'k-' + e.kind;
+  d.textContent = new Date(e.t).toLocaleTimeString() + ' [' + e.kind + '] ' + e.text;
+  box.appendChild(d); box.scrollTop = box.scrollHeight;
+}
+
+function addChat(who, text) {
+  const d = document.createElement('div'); d.className = 'msg ' + who; d.textContent = text;
+  $('chat').appendChild(d); $('chat').scrollTop = $('chat').scrollHeight;
+}
+
+$('btnLogin').onclick = () => {
+  $('loginErr').textContent = '';
+  const url = $('url').value.trim().replace(/\/$/, ''), token = $('token').value;
+  if (!url || !token) return ($('loginErr').textContent = 'Preencha URL e token.');
+  connect(url, token);
+};
+$('btnExit').onclick = () => { sessionStorage.removeItem('wa_token'); location.reload(); };
+$('btnStart').onclick = () => socket.emit('wa:start');
+$('btnStop').onclick = () => socket.emit('wa:stop');
+$('btnLogout').onclick = () => confirm('Desvincular o WhatsApp deste servidor?') && socket.emit('wa:logout');
+
+$('btnSave').onclick = () => {
+  socket.emit('config:save', {
+    enabled: $('enabled').checked, answerGroups: $('answerGroups').checked,
+    systemPrompt: $('systemPrompt').value, restrictions: lines('restrictions'),
+    blockedKeywords: lines('blockedKeywords'), allowList: lines('allowList'), blockList: lines('blockList'),
+    refusalMessage: $('refusalMessage').value,
+    maxMessageLength: $('maxMessageLength').value, rateLimitPerMinute: $('rateLimitPerMinute').value, historySize: $('historySize').value,
+  }, (r) => toast(r?.ok ? 'Configuração salva' : 'Erro ao salvar', !r?.ok));
+};
+
+function sendTest() {
+  const text = $('testText').value.trim(); if (!text) return;
+  addChat('me', text); $('testText').value = ''; $('btnTest').disabled = true;
+  socket.emit('agent:test', { text }, (r) => {
+    $('btnTest').disabled = false;
+    addChat('bot', r?.ok ? r.answer + (r.note ? '\n(' + r.note + ')' : '') : 'Erro: ' + (r?.error || 'desconhecido'));
+  });
+}
+$('btnTest').onclick = sendTest;
+$('testText').onkeydown = (e) => e.key === 'Enter' && sendTest();
+$('btnReset').onclick = () => { socket.emit('agent:test:reset'); $('chat').innerHTML = ''; };
+
+// auto-preenchimento / auto-login na mesma aba
+$('url').value = window.BACKEND_URL || localStorage.getItem('wa_url') || '';
+const t = sessionStorage.getItem('wa_token');
+if ($('url').value && t) connect($('url').value, t);
+</script>
+</body>
+</html>

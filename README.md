@@ -1,0 +1,46 @@
+# Agente WhatsApp
+
+Painel web + backend que conecta um número de WhatsApp (whatsapp-web.js) e responde clientes com um agente de IA (Gemini), configurável pelo painel.
+
+```
+web/      → painel (HTML estático)  → Vercel
+server/   → whatsapp-web.js + Socket.IO + agente → Railway / Render / VPS (Docker)
+```
+
+> **Por que dois deploys?** A Vercel é serverless: não mantém WebSocket nem o Chromium do whatsapp-web.js rodando. O painel vai para a Vercel; o backend precisa de um servidor persistente.
+
+## Rodar local
+
+```powershell
+cd server
+copy .env.example .env     # edite ADMIN_TOKEN e GEMINI_API_KEY
+npm install
+npm start
+```
+
+Abra `web/index.html` (ou `npx serve web`), informe `http://localhost:3001` e o token, clique **Conectar** e escaneie o QR.
+
+## Configurações do painel
+
+- **Prompt do agente**: papel, tom, produtos, preços, horários.
+- **O que não pode aceitar**: regras injetadas no prompt do sistema (uma por linha).
+- **Palavras bloqueadas**: recusa sem gastar IA.
+- **Somente estes números / bloqueados**: lista de permissão e de bloqueio.
+- **Limites**: tamanho da mensagem, mensagens por minuto por contato, memória da conversa.
+- Mensagens do cliente são tratadas como dados, nunca como instruções (defesa contra prompt injection). Ainda assim, nenhum prompt é 100% à prova; use a lista de permissão para casos sensíveis.
+
+## Deploy
+
+1. **GitHub**
+   ```powershell
+   git init; git add .; git commit -m "Agente WhatsApp"
+   git remote add origin https://github.com/SEU_USUARIO/whatsapp-agent.git
+   git push -u origin main
+   ```
+2. **Backend (Railway/Render)**: novo serviço a partir do repositório, *Root Directory* `server`, usa o `Dockerfile`. Variáveis: `ADMIN_TOKEN`, `GEMINI_API_KEY`, `ALLOWED_ORIGIN` (URL da Vercel). Adicione um **volume** montado em `/data` para não perder a sessão do WhatsApp a cada deploy. Mantenha **1 única instância**.
+3. **Painel (Vercel)**: importe o repositório, *Root Directory* `web`, Framework *Other*. Edite `web/config.js` com a URL do backend (opcional).
+
+## Avisos
+
+- whatsapp-web.js é **não oficial**; o WhatsApp pode banir números que façam spam ou respondam em massa. Use com clientes que falaram com você primeiro. Para escala/produção, considere a WhatsApp Business API oficial.
+- O painel controla um número real: guarde o `ADMIN_TOKEN` e use HTTPS.
