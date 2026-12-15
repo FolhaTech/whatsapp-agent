@@ -108,8 +108,17 @@ async function stopWhatsApp({ logout = false } = {}) {
 
 async function handleMessage(msg) {
   if (msg.fromMe || msg.isStatus || msg.from === 'status@broadcast') return;
-  if (msg.type !== 'chat') return; // só texto; mídia é ignorada
-  const text = (msg.body || '').trim();
+  // Texto é processado normalmente. Documento (ex.: currículo em PDF) vira um aviso para o agente.
+  // Outras mídias (áudio, imagem, vídeo) são ignoradas.
+  let text;
+  if (msg.type === 'chat') {
+    text = (msg.body || '').trim();
+  } else if (msg.type === 'document') {
+    const name = String(msg._data?.filename || msg.body || 'arquivo').slice(0, 120);
+    text = `[O cliente enviou um documento: ${name}]`;
+  } else {
+    return;
+  }
   if (!text) return;
 
   if (!config.enabled) return;
