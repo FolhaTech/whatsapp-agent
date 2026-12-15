@@ -10,6 +10,7 @@ const { Client, LocalAuth } = require('whatsapp-web.js');
 
 const store = require('./store');
 const agent = require('./agent');
+const db = require('./db');
 
 const PORT = process.env.PORT || 3001;
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN;
@@ -137,45 +138,86 @@ async function saveResume(msg, name) {
   return { saved: true, file };
 }
 
+// Extração dos campos (nome, cargo, cidade...) roda em segundo plano, sem atrasar a resposta.
+const extracting = new Map(); // contato -> 'running' | 'dirty'
+async function scheduleExtract(contact) {
+  if (extracting.has(contact)) return extracting.set(contact, 'dirty');
+  try {
+    do {
+      extracting.set(contact, 'running');
+      const rows = db.recentMessages(contact, 30).filter((r) => r.role !== 'sistema');
+      const data = await agent.extractFields(rows);
+      if (data) {
+        db.mergeExtracted(contact, data);
+        io.to('admins').emit('data:changed', { id: contact });
+      }
+    } while (extracting.get(contact) === 'dirty');
+  } catch (e) {
+    log('erro', `Extração de campos: ${e.message}`);
+  } finally {
+    extracting.delete(contact);
+  }
+}
+
+function record(contact, role, text) {
+  db.addMessage(contact, role, text);
+  io.to('admins').emit('data:changed', { id: contact });
+}
+
 async function handleMessage(msg) {
   if (msg.fromMe || msg.isStatus || msg.from === 'status@broadcast') return;
   // Texto é processado normalmente. Documento (ex.: currículo em PDF) vira um aviso para o agente.
   // Outras mídias (áudio, imagem, vídeo) são ignoradas.
-  let text;
-  if (msg.type === 'chat') {
-    text = (msg.body || '').trim();
-  } else if (msg.type === 'document') {
-    const name = String(msg._data?.filename || msg.body || 'arquivo').slice(0, 120);
+  const isDoc = msg.type === 'document';
+  if (msg.type !== 'chat' && !isDoc) return;
+  const docName = isDoc ? String(msg._data?.filename || msg.body || 'arquivo').slice(0, 120) : '';
+  let text = isDoc ? `[O cliente enviou um documento: ${docName}]` : (msg.body || '').trim();
+  if (!text || !config.enabled) return;
+
+  const contact = msg.from;
+  const isGroup = contact.endsWith('@g.us');
+
+  // Filtros ANTES de baixar qualquer arquivo ou chamar a IA.
+  const check = agent.precheck(config, { contact, text, isGroup });
+  if (check.action === 'ignore') return log('bloqueio', `${contact}: ignorado (${check.reason})`);
+
+  // Contatos novos chegam como "...@lid" (id interno); o telefone real vem do objeto Contact.
+  let phone = contact.replace(/\D/g, '');
+  let pushName = msg._data?.notifyName;
+  try {
+    const c = await msg.getContact();
+    phone = c.number || phone;
+    pushName = c.pushname || c.name || pushName;
+  } catch {}
+  db.touchContact(contact, { phone, pushName });
+
+  if (check.action === 'refuse') {
+    log('bloqueio', `${contact}: recusado (${check.reason})`);
+    record(contact, 'cliente', text);
+    record(contact, 'agente', config.refusalMessage);
+    return msg.reply(config.refusalMessage);
+  }
+
+  if (isDoc) {
     let note = '';
     try {
-      const r = await saveResume(msg, name);
-      if (r.saved) log('sistema', `Currículo salvo: ${r.file}`);
-      else {
-        log('bloqueio', `${msg.from}: documento não salvo (${r.reason})`);
+      const r = await saveResume(msg, docName);
+      if (r.saved) {
+        log('sistema', `Currículo salvo: ${r.file}`);
+        db.setResume(contact, path.relative(store.DATA_DIR, r.file));
+      } else {
+        log('bloqueio', `${contact}: documento não salvo (${r.reason})`);
         note = r.reason === 'não é PDF' ? ' (não é um PDF; peça o currículo em PDF)' : ' (não foi possível receber o arquivo; peça para enviar novamente em PDF de até 10 MB)';
       }
     } catch (e) {
       log('erro', `Falha ao salvar currículo: ${e.message}`);
       note = ' (não foi possível receber o arquivo; peça para enviar novamente)';
     }
-    text = `[O cliente enviou um documento: ${name}]${note}`;
-  } else {
-    return;
-  }
-  if (!text) return;
-
-  if (!config.enabled) return;
-  const contact = msg.from;
-  const isGroup = contact.endsWith('@g.us');
-
-  const check = agent.precheck(config, { contact, text, isGroup });
-  if (check.action === 'ignore') return log('bloqueio', `${contact}: ignorado (${check.reason})`);
-  if (check.action === 'refuse') {
-    log('bloqueio', `${contact}: recusado (${check.reason})`);
-    return msg.reply(config.refusalMessage);
+    text += note;
   }
 
   log('cliente', `${contact}: ${text}`);
+  record(contact, 'cliente', text);
   const chat = await msg.getChat();
   chat.sendStateTyping().catch(() => {});
   try {
@@ -183,10 +225,12 @@ async function handleMessage(msg) {
     if (!answer) return log('bloqueio', `${contact}: agente optou por não responder`);
     await msg.reply(answer);
     log('agente', `${contact}: ${answer}`);
+    record(contact, 'agente', answer);
   } catch (e) {
     log('erro', `IA: ${e.message}`);
   } finally {
     chat.clearState().catch(() => {});
+    scheduleExtract(contact);
   }
 }
 
@@ -238,10 +282,47 @@ io.on('connection', (socket) => {
       ack?.({ ok: false, error: e.message });
     }
   });
+  // ---- Atendimentos: consulta do head ----
+  const safe = (fn) => (arg, ack) => {
+    try {
+      ack?.({ ok: true, ...fn(arg || {}) });
+    } catch (e) {
+      ack?.({ ok: false, error: e.message });
+    }
+  };
+  socket.on('conv:list', safe((f) => ({ rows: db.listContacts(f), meta: { categorias: db.CATEGORIAS, status: db.STATUS } })));
+  socket.on('conv:get', safe(({ id }) => ({ contact: db.getContact(id), messages: db.getMessages(id) })));
+  socket.on('conv:update', safe(({ id, patch }) => {
+    if (!db.getContact(id)) throw new Error('Contato não encontrado.');
+    db.updateContact(id, patch || {});
+    io.to('admins').emit('data:changed', { id });
+    return { contact: db.getContact(id) };
+  }));
+  socket.on('conv:export', safe((f) => {
+    const cols = ['phone', 'push_name', 'categoria', 'nome', 'cargo', 'experiencia', 'localizacao', 'empresa', 'assunto', 'status', 'notas', 'curriculo', 'created_at', 'updated_at'];
+    const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const iso = (v) => (v ? new Date(v).toISOString() : '');
+    const lines = db.listContacts(f).map((r) => cols.map((c) => esc(c.endsWith('_at') ? iso(r[c]) : r[c])).join(','));
+    return { csv: '\uFEFF' + cols.join(',') + '\n' + lines.join('\n') };
+  }));
+  // Currículo: o painel recebe o arquivo pelo socket (autenticado), nunca por URL pública.
+  socket.on('resume:get', safe(({ id }) => {
+    const c = db.getContact(id);
+    if (!c?.curriculo) throw new Error('Sem currículo.');
+    const base = path.resolve(store.DATA_DIR, 'curriculos');
+    const file = path.resolve(store.DATA_DIR, c.curriculo);
+    if (!file.startsWith(base + path.sep)) throw new Error('Caminho inválido.');
+    return { name: path.basename(file), data: fs.readFileSync(file).toString('base64') };
+  }));
+
   socket.on('agent:test:reset', () => agent.clearHistory('teste@painel'));
 });
 
-server.listen(PORT, () => log('sistema', `Servidor na porta ${PORT}`));
+server.listen(PORT, () => {
+  log('sistema', `Servidor na porta ${PORT}`);
+  // Se já existe sessão salva (QR já escaneado), reconecta sozinho ao iniciar.
+  if (fs.existsSync(path.join(store.DATA_DIR, 'wwebjs_auth', 'session'))) startWhatsApp();
+});
 
 // Erros internos do whatsapp-web.js/puppeteer não devem derrubar o servidor.
 process.on('uncaughtException', (e) => log('erro', `Erro não tratado: ${e.message}`));

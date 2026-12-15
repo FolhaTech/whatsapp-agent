@@ -39,6 +39,20 @@
   .stack { display:grid; gap:20px; align-content:start; }
   #login { max-width:380px; margin:14vh auto; }
   .hidden { display:none !important; }
+  .tabs { display:flex; gap:6px; } .tabs button { background:transparent; color:var(--mut); border:1px solid transparent; } .tabs button.active { color:var(--text); border-color:var(--line); background:var(--card); }
+  .conv > * { min-width:0; }
+  .conv { max-width:1200px; margin:0 auto; padding:24px; display:grid; gap:20px; grid-template-columns: minmax(0,360px) minmax(0,1fr); }
+  @media (max-width: 860px) { .conv { grid-template-columns: 1fr; } }
+  select { width:100%; background:#0f1419; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:9px 10px; font:inherit; }
+  .mut { color:var(--mut); font-size:13px; }
+  #clist { margin-top:12px; max-height:68vh; overflow:auto; }
+  .item { padding:10px; border:1px solid var(--line); border-radius:8px; margin-bottom:8px; cursor:pointer; } .item:hover, .item.sel { border-color:var(--green); }
+  .itop { display:flex; justify-content:space-between; gap:8px; } .last { color:var(--mut); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tag { font-size:11px; padding:1px 8px; border-radius:99px; background:#222c38; white-space:nowrap; } .st-novo { color:var(--amber); } .st-em_atendimento { color:#7cc4ff; } .st-concluido { color:var(--green); }
+  .fgrid { display:grid; grid-template-columns:1fr 1fr; gap:0 12px; }
+  .cmsgs { max-height:46vh; overflow:auto; background:#0f1419; border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .bubble { margin:6px 0; padding:8px 10px; border-radius:8px; max-width:85%; white-space:pre-wrap; word-break:break-word; } .bubble small { display:block; color:var(--mut); font-size:11px; margin-top:2px; }
+  .bubble.cliente { background:#1d3b5a; } .bubble.agente { background:#1f3a2a; margin-left:auto; }
   #toast { position:fixed; bottom:20px; right:20px; background:var(--green); color:#04210f; padding:10px 16px; border-radius:8px; font-weight:600; opacity:0; transition:.3s; pointer-events:none; }
   #toast.show { opacity:1; } #toast.err { background:var(--red); color:#fff; }
 </style>
@@ -56,10 +70,11 @@
 <div id="app" class="hidden">
   <header>
     <h1>Agente WhatsApp</h1>
+    <div class="tabs"><button id="tabPainel" class="active">Painel</button><button id="tabConv">Atendimentos</button></div>
     <div><span id="badge" class="badge b-stopped">parado</span> </div>
   </header>
 
-  <main>
+  <main id="view-painel">
     <div class="stack">
       <div class="card">
         <h2>Conexão</h2>
@@ -124,6 +139,17 @@
       </div>
     </div>
   </main>
+
+  <section id="view-conv" class="conv hidden">
+    <div class="card">
+      <h2>Conversas</h2>
+      <input type="text" id="fq" placeholder="Buscar nome, telefone, cargo, cidade...">
+      <div class="row"><select id="fcat" style="flex:1"></select><select id="fst" style="flex:1"></select></div>
+      <div class="row"><button class="sec" id="btnCsv">Exportar CSV</button></div>
+      <div id="clist"></div>
+    </div>
+    <div class="card" id="cdetail"><p class="mut">Selecione uma conversa à esquerda.</p></div>
+  </section>
 </div>
 
 <div id="toast"></div>
@@ -165,6 +191,7 @@ function connect(url, token) {
   socket.on('config', renderConfig);
   socket.on('logs', (all) => { $('log').innerHTML = ''; all.forEach(addLog); });
   socket.on('log', addLog);
+  socket.on('data:changed', onDataChanged);
 }
 
 function renderStatus(s) {
@@ -224,6 +251,127 @@ function sendTest() {
 $('btnTest').onclick = sendTest;
 $('testText').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendTest(); });
 $('btnReset').onclick = () => { socket.emit('agent:test:reset'); $('chat').innerHTML = ''; };
+
+// ---------- Atendimentos (consulta do head) ----------
+const CAT = { candidato:'Candidato', empresa:'Empresa / RH', cliente:'Cliente', funcionario:'Funcionário', ex_funcionario:'Ex-funcionário', indicacao:'Indicação', outro:'Outro' };
+const ST = { novo:'Novo', em_atendimento:'Em atendimento', concluido:'Concluído' };
+const FIELD_LABELS = [['nome','Nome'],['cargo','Cargo / profissão'],['experiencia','Experiência'],['localizacao','Bairro, cidade, estado'],['empresa','Empresa'],['assunto','Assunto']];
+let curId = null, dirty = false, listTimer = null;
+
+function fillSelect(sel, map, first) {
+  sel.innerHTML = '';
+  if (first) sel.add(new Option(first, ''));
+  Object.keys(map).forEach((k) => sel.add(new Option(map[k], k)));
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function phoneOf(c) { return c.phone && c.phone.length <= 13 ? '+' + c.phone : null; }
+function fmtTime(t) { return new Date(t).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }); }
+function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+
+function showTab(which) {
+  $('view-painel').classList.toggle('hidden', which !== 'painel');
+  $('view-conv').classList.toggle('hidden', which !== 'conv');
+  $('tabPainel').classList.toggle('active', which === 'painel');
+  $('tabConv').classList.toggle('active', which === 'conv');
+  if (which === 'conv') loadList();
+}
+
+function filters() { return { q: $('fq').value.trim(), categoria: $('fcat').value, status: $('fst').value }; }
+
+function loadList() {
+  if (!socket) return;
+  socket.emit('conv:list', filters(), (r) => {
+    const box = $('clist'); box.innerHTML = '';
+    if (!r?.ok) return box.appendChild(el('p', 'mut', 'Erro ao carregar.'));
+    if (!r.rows.length) return box.appendChild(el('p', 'mut', 'Nenhuma conversa ainda.'));
+    r.rows.forEach((c) => {
+      const item = el('div', 'item' + (c.id === curId ? ' sel' : ''));
+      const top = el('div', 'itop');
+      top.appendChild(el('strong', null, c.nome || c.push_name || phoneOf(c) || 'Contato sem nome'));
+      top.appendChild(el('span', 'tag st-' + c.status, ST[c.status] || c.status));
+      item.appendChild(top);
+      item.appendChild(el('div', 'mut', (CAT[c.categoria] || 'Sem categoria') + ' · ' + fmtTime(c.updated_at)));
+      item.appendChild(el('div', 'last', c.last_message || ''));
+      item.onclick = () => openConv(c.id);
+      box.appendChild(item);
+    });
+  });
+}
+
+function openConv(id) {
+  curId = id; dirty = false;
+  socket.emit('conv:get', { id }, (r) => { if (r?.ok && r.contact) renderDetail(r.contact, r.messages); });
+  loadList();
+}
+
+function renderMessages(messages) {
+  const box = $('cmsgs'); if (!box) return;
+  box.innerHTML = '';
+  messages.forEach((m) => {
+    const b = el('div', 'bubble ' + m.role);
+    b.appendChild(el('div', null, m.text));
+    b.appendChild(el('small', null, (m.role === 'cliente' ? 'Cliente' : m.role === 'agente' ? 'Agente' : 'Sistema') + ' · ' + fmtTime(m.ts)));
+    box.appendChild(b);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderDetail(c, messages) {
+  const d = $('cdetail'); d.innerHTML = '';
+  d.appendChild(el('h2', null, c.nome || c.push_name || phoneOf(c) || 'Contato sem nome'));
+  d.appendChild(el('div', 'mut', (phoneOf(c) ? 'Telefone: ' + phoneOf(c) : 'Telefone oculto pelo WhatsApp') + (c.push_name ? ' · Nome no WhatsApp: ' + c.push_name : '')));
+
+  const grid = el('div', 'fgrid');
+  const mk = (label, node) => { const w = el('div'); w.appendChild(el('label', null, label)); w.appendChild(node); grid.appendChild(w); return node; };
+  const selCat = new Option(); const cat = document.createElement('select'); cat.id = 'f_categoria'; fillSelect(cat, CAT, 'Sem categoria'); cat.value = c.categoria || '';
+  const st = document.createElement('select'); st.id = 'f_status'; fillSelect(st, ST); st.value = c.status;
+  mk('Categoria', cat); mk('Status', st);
+  FIELD_LABELS.forEach(([k, label]) => { const i = document.createElement('input'); i.type = 'text'; i.id = 'f_' + k; i.value = c[k] || ''; mk(label, i); });
+  d.appendChild(grid);
+  d.appendChild(el('label', null, 'Anotações do head'));
+  const notas = document.createElement('textarea'); notas.id = 'f_notas'; notas.rows = 3; notas.value = c.notas || ''; d.appendChild(notas);
+  d.querySelectorAll('input,select,textarea').forEach((x) => x.addEventListener('input', () => (dirty = true)));
+
+  const row = el('div', 'row');
+  const save = el('button', null, 'Salvar'); save.onclick = () => {
+    const patch = { categoria: cat.value || null, status: st.value, notas: notas.value };
+    FIELD_LABELS.forEach(([k]) => (patch[k] = $('f_' + k).value));
+    socket.emit('conv:update', { id: c.id, patch }, (r) => { if (r?.ok) { dirty = false; toast('Salvo'); loadList(); } else toast('Erro ao salvar', true); });
+  };
+  row.appendChild(save);
+  if (c.curriculo) {
+    const cv = el('button', 'sec', 'Baixar currículo (PDF)'); cv.onclick = () => socket.emit('resume:get', { id: c.id }, (r) => {
+      if (!r?.ok) return toast(r?.error || 'Erro ao baixar', true);
+      const bytes = Uint8Array.from(atob(r.data), (ch) => ch.charCodeAt(0));
+      download(r.name, new Blob([bytes], { type: 'application/pdf' }));
+    });
+    row.appendChild(cv);
+  }
+  d.appendChild(row);
+  d.appendChild(el('h2', null, 'Conversa'));
+  const msgs = el('div', 'cmsgs'); msgs.id = 'cmsgs'; d.appendChild(msgs);
+  renderMessages(messages);
+}
+
+function onDataChanged(e) {
+  clearTimeout(listTimer);
+  listTimer = setTimeout(() => { if (!$('view-conv').classList.contains('hidden')) loadList(); }, 400);
+  if (e?.id && e.id === curId && !$('view-conv').classList.contains('hidden')) {
+    socket.emit('conv:get', { id: curId }, (r) => {
+      if (!r?.ok || !r.contact) return;
+      renderMessages(r.messages);
+      if (!dirty) renderDetail(r.contact, r.messages); // atualiza campos extraídos se o head não está editando
+    });
+  }
+}
+
+fillSelect($('fcat'), CAT, 'Todas as categorias');
+fillSelect($('fst'), ST, 'Todos os status');
+$('tabPainel').onclick = () => showTab('painel');
+$('tabConv').onclick = () => showTab('conv');
+$('fq').addEventListener('input', () => { clearTimeout(listTimer); listTimer = setTimeout(loadList, 300); });
+$('fcat').onchange = loadList; $('fst').onchange = loadList;
+$('btnCsv').onclick = () => socket.emit('conv:export', filters(), (r) => r?.ok ? download('atendimentos.csv', new Blob([r.csv], { type: 'text/csv;charset=utf-8' })) : toast('Erro ao exportar', true));
 
 const BACKEND = window.BACKEND_URL || 'http://localhost:3001';
 $('btnLogin').onclick = () => { $('loginErr').textContent = ''; connect(BACKEND, $('token').value); };

@@ -29,6 +29,12 @@ Abra `web/index.html` (ou `npx serve web`), a URL do backend fica em `web/config
 - **Limites**: tamanho da mensagem, mensagens por minuto por contato, memória da conversa.
 - Mensagens do cliente são tratadas como dados, nunca como instruções (defesa contra prompt injection). Ainda assim, nenhum prompt é 100% à prova; use a lista de permissão para casos sensíveis.
 
+## Atendimentos (consulta do head)
+
+Toda conversa é salva em um banco SQLite (`DATA_DIR/sistema.db`). Depois de cada resposta, a IA extrai os campos (categoria, nome, cargo, experiência, localização, empresa, assunto). Na aba **Atendimentos** do painel o head pode buscar, filtrar por categoria/status, ler a conversa, corrigir os campos, anotar, baixar o currículo em PDF e exportar CSV. Exige Node >= 22.5.
+
+> Dados pessoais (LGPD): proteja o `DATA_DIR`, faça backup e defina `ADMIN_TOKEN`.
+
 ## Deploy
 
 1. **GitHub**
