@@ -2,6 +2,7 @@ require('dotenv').config();
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
+const fs = require('fs');
 const express = require('express');
 const { Server } = require('socket.io');
 const QRCode = require('qrcode');
@@ -106,6 +107,26 @@ async function stopWhatsApp({ logout = false } = {}) {
   log('sistema', logout ? 'Sessão encerrada (logout).' : 'WhatsApp parado.');
 }
 
+const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
+
+// Salva currículos em PDF em DATA_DIR/curriculos/<telefone>/<data>_<arquivo>.pdf
+async function saveResume(msg, name) {
+  const mime = String(msg._data?.mimetype || msg.mimetype || '');
+  const isPdf = mime === 'application/pdf' || /\.pdf$/i.test(name);
+  if (!isPdf) return { saved: false, reason: 'não é PDF' };
+  const media = await msg.downloadMedia();
+  if (!media?.data) return { saved: false, reason: 'falha ao baixar' };
+  const buf = Buffer.from(media.data, 'base64');
+  if (buf.length > MAX_PDF_BYTES) return { saved: false, reason: 'arquivo maior que 10 MB' };
+  const phone = msg.from.replace(/\D/g, '') || 'desconhecido';
+  const dir = path.join(store.DATA_DIR, 'curriculos', phone);
+  fs.mkdirSync(dir, { recursive: true });
+  const safe = name.replace(/\.pdf$/i, '').replace(/[^\w\-. ]+/g, '_').slice(0, 80) || 'curriculo';
+  const file = path.join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}_${safe}.pdf`);
+  fs.writeFileSync(file, buf);
+  return { saved: true, file };
+}
+
 async function handleMessage(msg) {
   if (msg.fromMe || msg.isStatus || msg.from === 'status@broadcast') return;
   // Texto é processado normalmente. Documento (ex.: currículo em PDF) vira um aviso para o agente.
@@ -115,7 +136,19 @@ async function handleMessage(msg) {
     text = (msg.body || '').trim();
   } else if (msg.type === 'document') {
     const name = String(msg._data?.filename || msg.body || 'arquivo').slice(0, 120);
-    text = `[O cliente enviou um documento: ${name}]`;
+    let note = '';
+    try {
+      const r = await saveResume(msg, name);
+      if (r.saved) log('sistema', `Currículo salvo: ${r.file}`);
+      else {
+        log('bloqueio', `${msg.from}: documento não salvo (${r.reason})`);
+        note = r.reason === 'não é PDF' ? ' (não é um PDF; peça o currículo em PDF)' : ' (não foi possível receber o arquivo; peça para enviar novamente em PDF de até 10 MB)';
+      }
+    } catch (e) {
+      log('erro', `Falha ao salvar currículo: ${e.message}`);
+      note = ' (não foi possível receber o arquivo; peça para enviar novamente)';
+    }
+    text = `[O cliente enviou um documento: ${name}]${note}`;
   } else {
     return;
   }
