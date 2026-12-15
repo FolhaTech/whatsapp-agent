@@ -44,10 +44,16 @@ function setState(patch) {
 }
 
 // ---------- WhatsApp ----------
-async function startWhatsApp(attempt = 1) {
-  if (waClient) return;
+let runId = 0; // muda a cada parada, cancelando tentativas automáticas pendentes
+let starting = false;
+
+async function startWhatsApp(attempt = 1, myRun = runId) {
+  if (myRun !== runId) return; // foi parado enquanto esperava
+  if (waClient || (starting && attempt === 1)) return;
+  starting = true;
   setState({ status: 'starting', qr: null });
   const client = new Client({
+    authTimeoutMs: 120000, // WhatsApp Web pode demorar a carregar (padrão era 30s)
     authStrategy: new LocalAuth({ dataPath: path.join(store.DATA_DIR, 'wwebjs_auth') }),
     puppeteer: {
       headless: true,
@@ -67,6 +73,7 @@ async function startWhatsApp(attempt = 1) {
   });
   client.on('auth_failure', (m) => log('erro', `Falha de autenticação: ${m}`));
   client.on('ready', () => {
+    starting = false;
     setState({ status: 'ready', qr: null, number: client.info?.wid?.user || null });
     log('sistema', `WhatsApp conectado (${client.info?.wid?.user}).`);
   });
@@ -85,17 +92,20 @@ async function startWhatsApp(attempt = 1) {
     try {
       await client.destroy(); // fecha o Chrome para permitir nova tentativa
     } catch {}
-    if (attempt < 3) {
+    if (attempt < 3 && myRun === runId) {
       log('sistema', `Tentando novamente (${attempt + 1}/3)...`);
-      return startWhatsApp(attempt + 1);
+      return startWhatsApp(attempt + 1, myRun);
     }
+    starting = false;
     setState({ status: 'stopped', qr: null });
   }
 }
 
 async function stopWhatsApp({ logout = false } = {}) {
+  runId++;
+  starting = false;
   const c = waClient;
-  if (!c) return;
+  if (!c) return setState({ status: 'stopped', qr: null, number: null });
   waClient = null;
   try {
     if (logout) await c.logout();
