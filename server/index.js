@@ -90,9 +90,11 @@ async function startWhatsApp(attempt = 1, myRun = runId) {
   } catch (e) {
     log('erro', `Falha ao iniciar: ${e.message}`);
     waClient = null;
+    const proc = client.pupBrowser?.process?.();
     try {
-      await client.destroy(); // fecha o Chrome para permitir nova tentativa
+      await withTimeout(client.destroy(), 15000); // fecha o Chrome para permitir nova tentativa
     } catch {}
+    await killBrowser(proc);
     if (attempt < 3 && myRun === runId) {
       log('sistema', `Tentando novamente (${attempt + 1}/3)...`);
       return startWhatsApp(attempt + 1, myRun);
@@ -102,18 +104,46 @@ async function startWhatsApp(attempt = 1, myRun = runId) {
   }
 }
 
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+}
+
+// Garante que o Chrome iniciado por nós não fique preso segurando o perfil.
+async function killBrowser(proc) {
+  if (!proc || proc.exitCode !== null) return;
+  try {
+    proc.kill('SIGKILL');
+  } catch {}
+  await new Promise((r) => setTimeout(r, 1000));
+}
+
+async function wipeSession() {
+  const dir = path.join(store.DATA_DIR, 'wwebjs_auth');
+  for (let i = 0; i < 5; i++) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+
 async function stopWhatsApp({ logout = false } = {}) {
   runId++;
   starting = false;
   const c = waClient;
   if (!c) return setState({ status: 'stopped', qr: null, number: null });
   waClient = null;
+  const proc = c.pupBrowser?.process?.();
   try {
-    if (logout) await c.logout();
+    if (logout) await withTimeout(c.logout(), 15000);
   } catch {}
   try {
-    await c.destroy();
+    await withTimeout(c.destroy(), 15000);
   } catch {}
+  await killBrowser(proc);
+  if (logout) await wipeSession(); // sessão inválida: garante um QR novo na próxima conexão
   setState({ status: 'stopped', qr: null, number: null });
   log('sistema', logout ? 'Sessão encerrada (logout).' : 'WhatsApp parado.');
 }

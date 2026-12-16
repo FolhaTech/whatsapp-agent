@@ -14,6 +14,6 @@ COPY package*.json ./
 RUN npm install --omit=dev
 COPY . .
 
-VOLUME /data
+# /data deve ser um volume persistente (no Railway: Volumes, mount path /data)
 EXPOSE 3001
 CMD ["node", "index.js"]
