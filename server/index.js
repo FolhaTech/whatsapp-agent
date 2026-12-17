@@ -53,6 +53,12 @@ async function startWhatsApp(attempt = 1, myRun = runId) {
   if (waClient || (starting && attempt === 1)) return;
   starting = true;
   setState({ status: 'starting', qr: null });
+  // restos de um Chrome encerrado à força (travas do perfil) impedem a abertura
+  for (const f of ['SingletonLock', 'SingletonCookie', 'SingletonSocket']) {
+    try {
+      fs.rmSync(path.join(store.DATA_DIR, 'wwebjs_auth', 'session', f), { force: true });
+    } catch {}
+  }
   const client = new Client({
     authTimeoutMs: 120000, // WhatsApp Web pode demorar a carregar (padrão era 30s)
     authStrategy: new LocalAuth({ dataPath: path.join(store.DATA_DIR, 'wwebjs_auth') }),
@@ -83,6 +89,9 @@ async function startWhatsApp(attempt = 1, myRun = runId) {
     waClient = null;
     setState({ status: 'stopped', qr: null, number: null });
   });
+  client.on('message_ack', (m, ack) => {
+    if (m.fromMe) log('sistema', `Status de entrega: ${ack} (0=erro 1=enviado 2=entregue 3=lido)`);
+  });
   client.on('message', (msg) => handleMessage(msg).catch((e) => log('erro', e.message)));
 
   try {
@@ -100,6 +109,9 @@ async function startWhatsApp(attempt = 1, myRun = runId) {
       return startWhatsApp(attempt + 1, myRun);
     }
     starting = false;
+    // 3 falhas seguidas: o perfil salvo provavelmente está corrompido. Apaga para gerar QR novo.
+    await wipeSession();
+    log('sistema', 'Sessão salva descartada. Clique em Conectar para gerar um novo QR.');
     setState({ status: 'stopped', qr: null });
   }
 }
@@ -225,7 +237,7 @@ async function handleMessage(msg) {
     log('bloqueio', `${contact}: recusado (${check.reason})`);
     record(contact, 'cliente', text);
     record(contact, 'agente', config.refusalMessage);
-    return msg.reply(config.refusalMessage);
+    return (await msg.getChat()).sendMessage(config.refusalMessage);
   }
 
   if (isDoc) {
@@ -253,7 +265,8 @@ async function handleMessage(msg) {
   try {
     const answer = await agent.reply(config, contact, text);
     if (!answer) return log('bloqueio', `${contact}: agente optou por não responder`);
-    await msg.reply(answer);
+    const sent = await chat.sendMessage(answer);
+    log('sistema', `Resposta enviada (id ${sent?.id?._serialized || '?'}, ack ${sent?.ack})`);
     log('agente', `${contact}: ${answer}`);
     record(contact, 'agente', answer);
   } catch (e) {
